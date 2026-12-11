@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<!--
+  Telegram Mini App — каталог заказов.
+  Это обычная веб-страница. Telegram открывает её внутри себя,
+  а скрипт telegram-web-app.js даёт доступ к Telegram (цвета темы, отправка данных в бота).
+  Каталог приходит от бота в адресе страницы (после #), поэтому цены всегда совпадают с ботом.
+  Если открыть страницу просто в браузере — покажется демо-каталог.
+-->
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Каталог заказов</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    /* Цвета берём из темы Telegram (светлая/тёмная), а если открыто в браузере — свои */
+    :root {
+      --bg: var(--tg-theme-bg-color, #ffffff);
+      --bg2: var(--tg-theme-secondary-bg-color, #f2f3f5);
+      --text: var(--tg-theme-text-color, #111111);
+      --hint: var(--tg-theme-hint-color, #8a8f98);
+      --accent: var(--tg-theme-button-color, #2aabee);
+      --accent-text: var(--tg-theme-button-text-color, #ffffff);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; padding-bottom: 96px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg2); color: var(--text);
+    }
+    .top { position: sticky; top: 0; z-index: 2; background: var(--bg2); padding: 12px 12px 8px; }
+    .search {
+      width: 100%; padding: 11px 14px; border: none; border-radius: 12px;
+      background: var(--bg); color: var(--text); font-size: 16px; outline: none;
+    }
+    .tabs { display: flex; gap: 8px; overflow-x: auto; padding-top: 10px; scrollbar-width: none; }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab {
+      flex: none; padding: 8px 14px; border: none; border-radius: 20px;
+      background: var(--bg); color: var(--text); font-size: 14px; cursor: pointer;
+    }
+    .tab.active { background: var(--accent); color: var(--accent-text); }
+
+    .list { padding: 4px 12px; display: grid; gap: 8px; }
+    .item {
+      display: flex; align-items: center; gap: 12px;
+      background: var(--bg); border-radius: 14px; padding: 12px;
+    }
+    .icon {
+      flex: none; width: 48px; height: 48px; border-radius: 12px; background: var(--bg2);
+      display: grid; place-items: center; font-size: 26px;
+    }
+    .info { flex: 1; min-width: 0; }
+    .name { font-weight: 600; }
+    .price { color: var(--hint); font-size: 14px; margin-top: 2px; }
+    .add, .qty button {
+      border: none; border-radius: 10px; background: var(--accent); color: var(--accent-text);
+      font-size: 15px; font-weight: 600; cursor: pointer;
+    }
+    .add { padding: 9px 14px; }
+    .qty { display: flex; align-items: center; gap: 8px; }
+    .qty button { width: 34px; height: 34px; font-size: 18px; }
+    .qty span { min-width: 22px; text-align: center; font-weight: 600; }
+    .empty { text-align: center; color: var(--hint); padding: 40px 0; }
+
+    .bar {
+      position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+      background: var(--bg); box-shadow: 0 -2px 12px rgba(0,0,0,.08);
+    }
+    .bar .hint { text-align: center; color: var(--hint); font-size: 13px; margin-bottom: 8px; }
+    .order {
+      width: 100%; padding: 15px; border: none; border-radius: 12px;
+      background: var(--accent); color: var(--accent-text); font-size: 16px; font-weight: 600; cursor: pointer;
+    }
+    .order:disabled { opacity: .45; cursor: default; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <input class="search" id="search" type="search" placeholder="🔍 Поиск товара" aria-label="Поиск товара">
+    <div class="tabs" id="tabs"></div>
+  </div>
+  <div class="list" id="list"></div>
+  <div class="bar" id="bar" hidden>
+    <div class="hint" id="hint"></div>
+    <button class="order" id="order"></button>
+  </div>
+
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) { tg.ready(); tg.expand(); }
+
+    // Демо-каталог — только для просмотра в обычном браузере
+    const DEMO = {
+      c: { veg: "🥬 Овощи и зелень", dairy: "🧀 Молочная продукция", meat: "🥩 Мясо и птица" },
+      p: [["p1","veg","Томаты","кг",220],["p2","veg","Огурцы","кг",180],["p3","veg","Картофель","кг",45],
+          ["p4","veg","Укроп","пучок",35],["p5","dairy","Молоко 3,2%","л",95],["p6","dairy","Сливки 33%","л",520],
+          ["p7","dairy","Сыр Моцарелла","кг",890],["p8","meat","Куриное филе","кг",430],["p9","meat","Говядина вырезка","кг",1650]],
+      m: 3000,
+    };
+
+    // Каталог от бота лежит после # в виде base64 (так в адрес влезают русские буквы)
+    function loadCatalog() {
+      try {
+        const h = location.hash.slice(1);
+        if (h) {
+          const bin = atob(h.replace(/-/g, "+").replace(/_/g, "/"));
+          return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, ch => ch.charCodeAt(0))));
+        }
+      } catch (e) { console.warn("Каталог в адресе повреждён, показываю демо", e); }
+      return DEMO;
+    }
+
+    // Экранируем текст: адрес страницы может подделать кто угодно, HTML из него вставлять нельзя
+    const esc = s => String(s).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+    const catalog = loadCatalog();
+    const cart = {};          // { id товара: количество }
+    let activeCat = "all";
+    let query = "";
+
+    const money = n => n.toLocaleString("ru-RU") + " ₽";
+    const iconOf = cat => [...(catalog.c[cat] || "📦")][0];   // эмодзи из названия категории
+    const total = () => catalog.p.reduce((s, [id, , , , price]) => s + (cart[id] || 0) * price, 0);
+
+    function renderTabs() {
+      const tabs = [["all", "Все"], ...Object.entries(catalog.c)];
+      document.getElementById("tabs").innerHTML = tabs.map(([id, title]) =>
+        `<button class="tab ${id === activeCat ? "active" : ""}" data-cat="${esc(id)}">${esc(title)}</button>`).join("");
+    }
+
+    function renderList() {
+      const items = catalog.p.filter(([, cat, name]) =>
+        (activeCat === "all" || cat === activeCat) && name.toLowerCase().includes(query));
+      document.getElementById("list").innerHTML = items.length ? items.map(([id, cat, name, unit, price]) => {
+        const q = cart[id] || 0;
+        const control = q
+          ? `<div class="qty"><button data-id="${esc(id)}" data-d="-1" aria-label="Убрать">−</button><span>${q}</span><button data-id="${esc(id)}" data-d="1" aria-label="Добавить">+</button></div>`
+          : `<button class="add" data-id="${esc(id)}" data-d="1">В корзину</button>`;
+        return `<div class="item"><div class="icon">${esc(iconOf(cat))}</div>
+          <div class="info"><div class="name">${esc(name)}</div><div class="price">${money(Number(price))} / ${esc(unit)}</div></div>${control}</div>`;
+      }).join("") : `<div class="empty">Ничего не найдено</div>`;
+    }
+
+    function renderBar() {
+      const sum = total();
+      const bar = document.getElementById("bar");
+      bar.hidden = sum === 0;
+      const left = catalog.m - sum;
+      document.getElementById("hint").textContent = left > 0 ? `До минимальной суммы заказа ещё ${money(left)}` : "";
+      const btn = document.getElementById("order");
+      btn.textContent = `Оформить · ${money(sum)}`;
+      btn.disabled = left > 0;
+    }
+
+    function render() { renderTabs(); renderList(); renderBar(); }
+
+    document.getElementById("tabs").addEventListener("click", e => {
+      if (e.target.dataset.cat) { activeCat = e.target.dataset.cat; render(); }
+    });
+    document.getElementById("list").addEventListener("click", e => {
+      const { id, d } = e.target.dataset;
+      if (!id) return;
+      cart[id] = Math.max(0, (cart[id] || 0) + Number(d));
+      if (!cart[id]) delete cart[id];
+      if (tg && tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+      renderList(); renderBar();
+    });
+    document.getElementById("search").addEventListener("input", e => {
+      query = e.target.value.trim().toLowerCase(); renderList();
+    });
+    document.getElementById("order").addEventListener("click", () => {
+      // sendData отправляет корзину в бота и закрывает приложение.
+      // Работает, только если приложение открыто кнопкой внизу чата бота.
+      if (tg && tg.platform !== "unknown") tg.sendData(JSON.stringify(cart));
+      else alert("Это демо. В Telegram корзина ушла бы в бота для оформления заказа.");
+    });
+
+    render();
+  </script>
+</body>
+</html>
