@@ -60,7 +60,11 @@
     .add { padding: 9px 14px; }
     .qty { display: flex; align-items: center; gap: 8px; }
     .qty button { width: 34px; height: 34px; font-size: 18px; }
-    .qty span { min-width: 22px; text-align: center; font-weight: 600; }
+    .qty input {
+      width: 52px; height: 34px; border: 1px solid var(--hint); border-radius: 10px; background: var(--bg2);
+      color: var(--text); text-align: center; font-size: 16px; font-weight: 600; -moz-appearance: textfield;
+    }
+    .qty input::-webkit-outer-spin-button, .qty input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
     .empty { text-align: center; color: var(--hint); padding: 40px 0; }
 
     .bar {
@@ -134,7 +138,7 @@
       document.getElementById("list").innerHTML = items.length ? items.map(([id, cat, name, unit, price]) => {
         const q = cart[id] || 0;
         const control = q
-          ? `<div class="qty"><button data-id="${esc(id)}" data-d="-1" aria-label="Убрать">−</button><span>${q}</span><button data-id="${esc(id)}" data-d="1" aria-label="Добавить">+</button></div>`
+          ? `<div class="qty"><button data-id="${esc(id)}" data-d="-1" aria-label="Убрать">−</button><input type="number" inputmode="numeric" min="0" max="999" value="${q}" data-qty="${esc(id)}" aria-label="Количество"><button data-id="${esc(id)}" data-d="1" aria-label="Добавить">+</button></div>`
           : `<button class="add" data-id="${esc(id)}" data-d="1">В корзину</button>`;
         return `<div class="item"><div class="icon">${esc(iconOf(cat))}</div>
           <div class="info"><div class="name">${esc(name)}</div><div class="price">${money(Number(price))} / ${esc(unit)}</div></div>${control}</div>`;
@@ -160,10 +164,24 @@
     document.getElementById("list").addEventListener("click", e => {
       const { id, d } = e.target.dataset;
       if (!id) return;
-      cart[id] = Math.max(0, (cart[id] || 0) + Number(d));
+      cart[id] = Math.min(999, Math.max(0, (cart[id] || 0) + Number(d)));
       if (!cart[id]) delete cart[id];
       if (tg && tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
       renderList(); renderBar();
+    });
+    // Количество можно вписать числом: пока печатают — обновляем сумму, при выходе из поля — список
+    const setQty = (id, raw) => {
+      const q = Math.min(999, Math.max(0, Math.floor(Number(raw)) || 0));
+      if (q) cart[id] = q; else delete cart[id];
+    };
+    document.getElementById("list").addEventListener("input", e => {
+      if (e.target.dataset.qty) { setQty(e.target.dataset.qty, e.target.value); renderBar(); }
+    });
+    document.getElementById("list").addEventListener("change", e => {
+      if (e.target.dataset.qty) { setQty(e.target.dataset.qty, e.target.value); renderList(); renderBar(); }
+    });
+    document.getElementById("list").addEventListener("keydown", e => {
+      if (e.target.dataset.qty && e.key === "Enter") e.target.blur();   // «Готово» на клавиатуре телефона
     });
     document.getElementById("search").addEventListener("input", e => {
       query = e.target.value.trim().toLowerCase(); renderList();
